@@ -66,3 +66,97 @@ def get_document_content_fallback(doc_id: str) -> Optional[str]:
     except Exception as e:
         print(f"Помилка при отриманні документа через експорт: {e}")
         return None
+
+
+def extract_structure_from_template(template_content: str) -> str:
+    """
+    Витягує тільки структуру фінального звіту (частина 2) з шаблону
+    Якщо шаблон містить всі 3 частини, витягує тільки структуру
+    Якщо шаблон містить тільки структуру - повертає як є
+    """
+    lines = template_content.split('\n')
+    structure_lines = []
+    in_structure_section = False
+    structure_started = False
+    
+    # Шукаємо секцію "СТРУКТУРА" або "СТРУКТУРА ФІНАЛЬНОГО ЗВІТУ"
+    for i, line in enumerate(lines):
+        line_upper = line.upper().strip()
+        
+        # Початок секції структури
+        if 'СТРУКТУРА' in line_upper and ('ФІНАЛЬНОГО' in line_upper or 'ЗВІТУ' in line_upper):
+            in_structure_section = True
+            structure_started = True
+            continue
+        
+        # Якщо знайшли інші секції після структури (МЕТА, ТОН, ПРАВИЛА, ФОРМАТ) - зупиняємося
+        if structure_started and (
+            line_upper.startswith('МЕТА') or 
+            line_upper.startswith('ТОН') or 
+            'ПРАВИЛА' in line_upper or 
+            'ФОРМАТ' in line_upper or
+            'ОБОВ\'ЯЗКОВО' in line_upper
+        ):
+            break
+        
+        # Збираємо рядки структури
+        if in_structure_section:
+            structure_lines.append(line)
+    
+    # Якщо знайшли секцію структури - повертаємо її
+    if structure_lines:
+        return '\n'.join(structure_lines).strip()
+    
+    # Якщо не знайшли окрему секцію, але є заголовки - повертаємо весь контент
+    # (припускаємо, що шаблон містить тільки структуру)
+    has_headings = any(line.strip().startswith('#') or line.strip().startswith('1.') for line in lines)
+    if has_headings:
+        return template_content.strip()
+    
+    # Якщо нічого не знайдено - повертаємо весь контент
+    return template_content.strip()
+
+
+def extract_template_structure(template_content: str) -> str:
+    """
+    Витягує структуру шаблону (заголовки та основні пункти) для показу користувачу
+    """
+    lines = template_content.split('\n')
+    structure = []
+    
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        
+        # Заголовки (# ## ###)
+        if line.startswith('#'):
+            level = len(line) - len(line.lstrip('#'))
+            text = line.lstrip('#').strip()
+            if text:
+                structure.append(('heading', level, text))
+        # Марковані списки на верхньому рівні
+        elif line.startswith('- ') or line.startswith('* '):
+            text = line[2:].strip()
+            if text and len(structure) > 0 and structure[-1][0] == 'heading':
+                # Додаємо тільки перші кілька пунктів списку після заголовка
+                if text not in [item[2] for item in structure if item[0] == 'list_item']:
+                    structure.append(('list_item', text))
+        # Нумеровані списки на верхньому рівні
+        elif re.match(r'^\d+\.\s', line):
+            text = re.sub(r'^\d+\.\s', '', line).strip()
+            if text and len(structure) > 0 and structure[-1][0] == 'heading':
+                if text not in [item[2] for item in structure if item[0] == 'list_item']:
+                    structure.append(('list_item', text))
+    
+    # Формуємо текст структури
+    result = []
+    for item in structure:
+        if item[0] == 'heading':
+            level, text = item[1], item[2]
+            prefix = '  ' * (level - 1) + '📌' if level <= 3 else '  ' * (level - 1) + '•'
+            result.append(f"{prefix} {text}")
+        elif item[0] == 'list_item':
+            result.append(f"  • {item[1]}")
+    
+    return '\n'.join(result) if result else "Структура шаблону не знайдена"
